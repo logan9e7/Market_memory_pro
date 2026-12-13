@@ -28,13 +28,14 @@
   }
   function currency(s){return ['USDT','USDC','USD','EUR','BTC','ETH','BNB'].find(q=>s.endsWith(q))||'';}
   const fmt=v=>v==null?'—':Number(v).toLocaleString(undefined,{maximumFractionDigits:8});
+  const quoteFresh=q=>{const t=q?.as_of?Date.parse(q.as_of):NaN;return Number.isFinite(t)&&t<=Date.now()+5000&&Date.now()-t<=90000;};
   function card(symbol){
-    const key=id(market,symbol),q=quotes.get(key),saved=watch.includes(key),asof=q?.as_of,old=asof&&Date.now()-Date.parse(asof)>90000;
+    const key=id(market,symbol),q=quotes.get(key),saved=watch.includes(key),asof=q?.as_of,old=!!q&&!quoteFresh(q);
     const change=q?.change_percent,code=market==='crypto'?symbol.replace(/(USDT|USDC|USD|EUR)$/,''):q?.symbol||names.get(key)||symbol;
     const title=market==='crypto'?({BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',RAY:'Raydium'}[code]||code):code;
     const provider=q?.provider||labels[market];
     const time=asof?new Date(asof).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';
-    return `<article class="asset-row${saved?' is-watched':''}" data-quote-state="${q?(old?'old':'available'):'pending'}"><button type="button" class="asset-open" data-open-asset="${e(symbol)}" aria-label="Open ${e(title)} actions"><span class="asset-monogram" aria-hidden="true">${e(code.slice(0,3))}</span><span class="asset-identity"><strong>${e(title)}</strong><small>${e(symbol)} <span class="asset-provider">· ${e(provider)}</span></small></span></button><button type="button" class="quote-open" data-open-asset="${e(symbol)}" aria-label="View ${e(title)} price and actions"><strong>${q?e(fmt(q.price)):'—'} <span>${e(q?.currency||'')}</span></strong><small>${q?e((q.timestamp_kind==='retrieved'?'Retrieved ':old?'Last quote ':'')+time):'Awaiting quote'}</small></button><div class="asset-change ${change==null?'':change<0?'price-down':'price-up'}">${change==null?'—':(change>0?'+':'')+e(Number(change).toFixed(2))+'%'}<small>${q?e(q.period||'session'):''}</small></div><button type="button" class="watch-control${saved?' saved':''}" data-watch="${e(symbol)}" data-saved="${saved}" aria-label="${saved?'Remove':'Add'} ${e(title)} ${saved?'from':'to'} watchlist" aria-pressed="${saved}">${saved?'★':'☆'}</button><button type="button" class="asset-more" data-open-asset="${e(symbol)}" aria-label="Capture or set alert for ${e(title)}">›</button></article>`;
+    return `<article class="asset-row${saved?' is-watched':''}" data-quote-state="${q?(old?'old':'available'):'pending'}"><button type="button" class="asset-open" data-open-asset="${e(symbol)}" aria-label="Open ${e(title)} actions"><span class="asset-monogram" aria-hidden="true">${e(code.slice(0,3))}</span><span class="asset-identity"><strong>${e(title)}</strong><small>${e(symbol)} <span class="asset-provider">· ${e(provider)}</span></small></span></button><button type="button" class="quote-open" data-open-asset="${e(symbol)}" aria-label="View ${e(title)} price and actions"><strong>${q?e(fmt(q.price)):'—'} <span>${e(q?.currency||'')}</span></strong><small>${q?e((old?'STALE · ':'')+(q.timestamp_kind==='retrieved'?'Retrieved ':'As of ')+time):'Awaiting quote'}</small></button><div class="asset-change ${change==null?'':change<0?'price-down':'price-up'}">${change==null?'—':(change>0?'+':'')+e(Number(change).toFixed(2))+'%'}<small>${q?e(q.period||'session'):''}</small></div><button type="button" class="watch-control${saved?' saved':''}" data-watch="${e(symbol)}" data-saved="${saved}" aria-label="${saved?'Remove':'Add'} ${e(title)} ${saved?'from':'to'} watchlist" aria-pressed="${saved}">${saved?'★':'☆'}</button><button type="button" class="asset-more" data-open-asset="${e(symbol)}" aria-label="Capture or set alert for ${e(title)}">›</button></article>`;
   }
   function render(){
     const focused=document.activeElement,focusRoot=focused?.closest('#discovery-results,#discovery-watchlist')?.id;
@@ -81,9 +82,9 @@
     $('#asset-title').textContent=q?.symbol||names.get(key)||asset.symbol;
     $('#asset-market').textContent=labels[asset.market];
     $('#asset-price').textContent=q?(q.currency+' '+fmt(q.price)):'Quote unavailable';
-    const old=q?.as_of&&Date.now()-Date.parse(q.as_of)>90000;
-    $('#asset-meta').textContent=q?(q.provider+' · '+(old?'Last available quote · ':'')+(q.timestamp_kind==='retrieved'?'Retrieved ':'As of ')+(q.as_of?date(q.as_of):'unknown time')):'A quote is needed for asset capture. Manual capture is available separately.';
-    $('#asset-stats').hidden=false;$('#asset-stats').innerHTML=[['Range',fmt(q?.low)+' – '+fmt(q?.high)],['Volume',fmt(q?.volume)],['Change',q?.change_percent==null?'—':Number(q.change_percent).toFixed(2)+'%']].map(([label,value])=>'<div><small>'+e(label)+'</small><strong>'+e(value)+'</strong></div>').join('');$('#asset-capture').disabled=!q;
+    const fresh=quoteFresh(q),old=!!q&&!fresh;
+    $('#asset-meta').textContent=q?(q.provider+' · '+(old?'STALE — refresh before capture · ':'')+(q.timestamp_kind==='retrieved'?'Retrieved ':'As of ')+(q.as_of?date(q.as_of):'unknown time')):'A quote is needed for asset capture. Manual capture is available separately.';
+    $('#asset-stats').hidden=false;$('#asset-stats').innerHTML=[['Range',fmt(q?.low)+' – '+fmt(q?.high)],['Volume',fmt(q?.volume)],['Change',q?.change_percent==null?'—':Number(q.change_percent).toFixed(2)+'%']].map(([label,value])=>'<div><small>'+e(label)+'</small><strong>'+e(value)+'</strong></div>').join('');$('#asset-capture').disabled=!fresh;
     $('#asset-watch').textContent=watch.includes(key)?'Remove from watchlist':'☆ Add to watchlist';
   }
   function openAsset(symbol){
@@ -93,7 +94,7 @@
   function prepareCapture(manual){
     const form=$('#asset-capture-form');form.reset();
     const q=manual?null:quotes.get(id(asset.market,asset.symbol));
-    if(!manual&&!q)return;
+    if(!manual&&!quoteFresh(q)){ $('#asset-meta').textContent='Quote is missing or older than 90 seconds. Refresh before capturing it; manual capture remains available.'; return; }
     if(manual){$('#asset-stats').hidden=true;asset={manual:true,market,symbol:''};$('#asset-market').textContent='MANUAL CAPTURE';$('#asset-title').textContent='Keep a market moment';$('#asset-price').textContent='';$('#asset-meta').textContent='Enter your observed price and a note. No live feed is required.';}
     $('#asset-choices').hidden=true;form.hidden=false;
     form.elements.symbol.readOnly=!manual;form.elements.currency.disabled=!manual;form.elements.price.readOnly=!manual;
@@ -130,7 +131,7 @@
   function renderCapture(){
     const q=captureQuote,button=$('#capture-use-price');
     if(!q){button.disabled=true;return;}
-    const old=!q.as_of||Date.now()-Date.parse(q.as_of)>90000;
+    const old=!quoteFresh(q);
     $('#capture-live-price').textContent=(q.currency||'')+' '+fmt(q.price);
     $('#capture-live-meta').textContent=q.provider+' · '+(q.timestamp_kind==='retrieved'?'Retrieved ':old?'Last trade (closed market or old quote) ':'As of ')+(q.as_of?date(q.as_of):'unknown time');
     button.disabled=old;
