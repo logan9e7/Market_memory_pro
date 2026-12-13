@@ -32,12 +32,19 @@ def make_discovery_router(db, user):
 
     async def cached(key,fetch):
         async with lock:
-            if key in cache and time.monotonic()-cache[key][0]<15:return cache[key][1]
+            current=time.monotonic()
+            if key in cache and current-cache[key][0]<15:
+                age=max(0.0,current-cache[key][0])
+                payload=dict(cache[key][1])
+                payload['cache']={'hit':True,'age_seconds':round(age,3),'max_age_seconds':15,'stale':False}
+                return payload
             try:payload=await fetch()
             except (ValueError,KeyError,TypeError,OverflowError):raise HTTPException(503,'Market provider returned an invalid quote. Retry shortly.')
             if len(cache)>=128:cache.clear()
             cache[key]=(time.monotonic(),payload)
-            return payload
+            result=dict(payload)
+            result['cache']={'hit':False,'age_seconds':0,'max_age_seconds':15,'stale':False}
+            return result
 
     @router.get('/api/discovery/search')
     async def search(q: str=Query(min_length=2,max_length=50,pattern=r'^[A-Za-z0-9 .&_-]+$'),market: Literal['india','fo']='india',kind: Literal['FUT','CE','PE']='FUT',expiry: str=Query('current_month',max_length=20,pattern=r'^(current_month|next_month|current_week|next_week|\d{4}-\d{2}-\d{2})$'),uid=Depends(user)):
