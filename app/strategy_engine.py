@@ -2,6 +2,10 @@
 from datetime import datetime, timezone
 from app.config import MIN_REVIEWS, MIN_WIN_RATE_PERCENT, QUOTE_FRESHNESS_SECONDS
 
+# Allow only a small clock-skew tolerance; future-dated observations must not
+# qualify as fresh evidence or authorize paper approval.
+MAX_FUTURE_SKEW_SECONDS = 5
+
 def make_strategy_engine(now, audit):
     def stats(con, strategy_id):
         row = con.execute("SELECT SUM(CASE WHEN outcome='win' THEN 1 ELSE 0 END) AS wins,COUNT(outcome) AS completed,COUNT(*) AS total FROM decisions WHERE strategy_id=?", (strategy_id,)).fetchone()
@@ -18,7 +22,16 @@ def make_strategy_engine(now, audit):
         return price >= threshold if rule["condition"] == "above" else price <= threshold
 
     def fresh(quote):
-        return quote and (datetime.now(timezone.utc) - datetime.fromisoformat(quote["recorded_at"])).total_seconds() <= QUOTE_FRESHNESS_SECONDS
+        if not quote:
+            return False
+        try:
+            recorded = datetime.fromisoformat(quote["recorded_at"].replace("Z", "+00:00"))
+            if recorded.tzinfo is None:
+                return False
+            age = (datetime.now(timezone.utc) - recorded.astimezone(timezone.utc)).total_seconds()
+            return -MAX_FUTURE_SKEW_SECONDS <= age <= QUOTE_FRESHNESS_SECONDS
+        except (TypeError, ValueError, OverflowError):
+            return False
 
     def evaluate(con, uid, quote):
         for alert in con.execute("SELECT * FROM alerts WHERE user_id=? AND symbol=? AND currency=? AND active=1", (uid, quote["symbol"], quote["currency"])).fetchall():
