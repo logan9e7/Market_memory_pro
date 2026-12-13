@@ -207,5 +207,29 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code,429)
 
 
+    def test_future_dated_quote_cannot_create_or_approve_opportunity(self):
+        self.evidence()
+        quote = self.quote()
+        with self.direct_db() as con:
+            future = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+            con.execute("UPDATE quotes SET recorded_at=? WHERE id=?", (future, quote["id"]))
+        # Re-evaluation of future-dated evidence must not create a proposal.
+        self.assertEqual(self.state()["opportunities"], [])
+        self.quote(111)
+        state = self.state()
+        self.assertEqual(len(state["opportunities"]), 1)
+        oid = state["opportunities"][0]["id"]
+        current_quote = state["quotes"][0]
+        with self.direct_db() as con:
+            future = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+            con.execute("UPDATE quotes SET recorded_at=? WHERE id=?", (future, current_quote["id"]))
+        response = self.client.post(
+            f"/api/opportunities/{oid}/approval",
+            json={"action": "approve", "quantity": 1, "expected_quote_id": current_quote["id"]},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.state()["paper_orders"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
