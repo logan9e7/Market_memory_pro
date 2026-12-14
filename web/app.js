@@ -12,13 +12,30 @@ let noticeTimer = null;
 
 function notice(message, error = false) { clearTimeout(noticeTimer); if(message && !error) noticeTimer=setTimeout(()=>{if($('#notice').textContent===message)$('#notice').textContent='';},6000); $('#notice').textContent = message; $('#notice').className = error ? 'error' : ''; const feedback = $('#auth-feedback'); if (feedback) feedback.textContent = $('#auth-dialog').open && error ? message : ''; }
 async function api(path, body, options = {}) {
-  const response = await fetch(`/api/${path}`, {method:body ? 'POST':'GET', headers:{'Content-Type':'application/json'}, credentials:'same-origin', ...(body ? {body:JSON.stringify(body)} : {}), ...options});
-  const result = await response.json();
-  if (!response.ok) {
-    if (response.status === 401 && !['login','register'].includes(path)) showAuth();
-    throw new Error(typeof result.detail === 'string' ? result.detail : 'Check the form values and try again.');
-  }
-  return result;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(`/api/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {'Content-Type':'application/json'},
+      credentials: 'same-origin',
+      signal: controller.signal,
+      ...(body ? {body:JSON.stringify(body)} : {}),
+      ...options
+    });
+    let result;
+    try { result = await response.json(); }
+    catch { throw new Error(response.ok ? 'The server returned an unreadable response. Please retry.' : `Request failed (HTTP ${response.status}). Please retry.`); }
+    if (!response.ok) {
+      if (response.status === 401 && !['login','register'].includes(path)) showAuth();
+      throw new Error(typeof result.detail === 'string' ? result.detail : `Request failed (HTTP ${response.status}). Check the form and retry.`);
+    }
+    return result;
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('The request took longer than 15 seconds. Check your connection and retry.');
+    if (error instanceof TypeError) throw new Error('Cannot reach Market Memory. Check your connection and retry; your entry was not confirmed.');
+    throw error;
+  } finally { clearTimeout(timeout); }
 }
 function showAuth() { signedIn = false; visitOpen = false; document.body.classList.remove('is-signed-in'); $('#auth').hidden = false; $('#workspace').hidden = true; $('#identity').replaceChildren(); if ($('#auth-dialog').open) $('#auth-dialog').close(); }
 function fields(form) { return Object.fromEntries(new FormData(form)); }
